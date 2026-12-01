@@ -272,3 +272,77 @@ def test_jpg_copy_keeps_orientation_tag(tmp_path):
 
     assert main(["convert", str(photo), str(output)]) == 0
     assert output.read_bytes() == photo.read_bytes()
+
+
+def duration_of(path):
+    result = run(
+        ["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", path]
+    )
+    return float(result.stdout.strip())
+
+
+def dimensions(path):
+    result = run(
+        [
+            "ffprobe", "-v", "error", "-select_streams", "v:0",
+            "-show_entries", "stream=width,height", "-of", "csv=p=0", path,
+        ]
+    )  # fmt: skip
+    return tuple(int(part) for part in result.stdout.strip().split(","))
+
+
+def test_resize_video(media, tmp_path):
+    output = tmp_path / "small.mp4"
+
+    assert main(["convert", str(media / "clip.mov"), str(output), "--resize", "50%"]) == 0
+    assert dimensions(output) == (160, 120)
+
+
+def test_resize_never_enlarges(media, tmp_path):
+    output = tmp_path / "same.mp4"
+
+    assert main(["convert", str(media / "clip.mov"), str(output), "--resize", "1080p"]) == 0
+    assert dimensions(output) == (320, 240)
+
+
+def test_trim_video(media, tmp_path):
+    output = tmp_path / "part.mp4"
+
+    assert (
+        main(["convert", str(media / "clip.mov"), str(output), "--start", "1", "--end", "2.5"]) == 0
+    )
+    assert duration_of(output) == pytest.approx(1.5, abs=0.1)
+
+
+def test_trim_audio(media, tmp_path):
+    output = tmp_path / "part.flac"
+
+    assert main(["convert", str(media / "tone.wav"), str(output), "--end", "0:01"]) == 0
+    assert duration_of(output) == pytest.approx(1.0, abs=0.05)
+
+
+def test_size_fits_video(media, tmp_path):
+    output = tmp_path / "fit.mp4"
+
+    assert main(["convert", str(media / "clip.mov"), str(output), "--size", "150KB"]) == 0
+    assert 0 < output.stat().st_size <= 150_000
+
+
+def test_size_fits_audio(media, tmp_path):
+    output = tmp_path / "fit.m4a"
+
+    assert main(["convert", str(media / "clip.mov"), str(output), "--size", "100KB"]) == 0
+    assert 0 < output.stat().st_size <= 100_000
+
+
+def test_unicode_and_spaces_in_file_names(media, tmp_path):
+    folder = tmp_path / "Vidéos de l'été 🎬"
+    folder.mkdir()
+    source = folder / "Mein Urlaub — día 1.mov"
+    shutil.copy(media / "clip.mov", source)
+    output = folder / "शादी 2026 copy.mp4"
+
+    assert main(["convert", str(source), str(output)]) == 0
+    assert output.stat().st_size > 0
+    assert main(["batch", str(folder), "--to", "mp3"]) == 0
+    assert (folder / "Mein Urlaub — día 1.mp3").is_file()

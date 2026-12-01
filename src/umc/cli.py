@@ -10,18 +10,22 @@ from umc.core.converter import (
     ConversionCancelled,
     ConversionError,
     IncompatibleInputError,
+    check_edits,
     convert_media,
 )
+from umc.core.edits import Edits, Resize, parse_file_size, parse_resize
 from umc.core.formats import (
     AUDIO_FORMATS,
     IMAGE_FORMATS,
     OUTPUT_FORMATS,
     VIDEO_FORMATS,
+    detect_media_type,
     normalize_extension,
 )
 from umc.core.presets import DEFAULT_PRESET, PRESET_DESCRIPTIONS, PRESET_NAMES
 from umc.core.probe import ProbeError, inspect_media
 from umc.core.timecode import format_duration, parse_time
+from umc.core.units import format_size
 
 EXAMPLES = """\
 examples:
@@ -31,6 +35,9 @@ examples:
   umc convert video.mp4 thumbnail.jpg      save the first frame as an image
   umc convert video.mp4 thumb.png --at 1:30  save the frame at 1 min 30 s
   umc convert video.mp4 mp4 --preset small shrink a video (video-converted.mp4)
+  umc convert video.mp4 mp4 --size 25MB    fit a size limit (WhatsApp, Discord, email)
+  umc convert video.mp4 mp4 --resize 720p  make the picture smaller
+  umc convert video.mp4 clip.mp4 --start 1:30 --end 2:00   keep only part of it
   umc batch ./holiday --to mp4             convert every file in a folder
   umc info video.mp4                       show details about a file
   umc formats                              list supported formats and presets
@@ -43,6 +50,27 @@ def parse_time_argument(value: str) -> float:
         return parse_time(value)
     except ValueError as exc:
         raise argparse.ArgumentTypeError(str(exc)) from exc
+
+
+def parse_resize_argument(value: str) -> Resize:
+    """argparse type for --resize."""
+    try:
+        return parse_resize(value)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(str(exc)) from exc
+
+
+def parse_size_argument(value: str) -> int:
+    """argparse type for --size."""
+    try:
+        return parse_file_size(value)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(str(exc)) from exc
+
+
+def edits_from(args: argparse.Namespace) -> Edits:
+    """The resize, trim and size options as one object."""
+    return Edits(resize=args.resize, start=args.start, end=args.end, size=args.size)
 
 
 def add_common_options(parser: argparse.ArgumentParser) -> None:
@@ -63,10 +91,42 @@ def add_common_options(parser: argparse.ArgumentParser) -> None:
         "e.g. 5, 90.5, 1:30 or 1:02:03 (default: the first frame).",
     )
     parser.add_argument(
+        "-r",
+        "--resize",
+        type=parse_resize_argument,
+        metavar="SIZE",
+        help="Make video or images smaller: 1080p, 720p, 480p, 50%% or 1280x720. "
+        "Keeps the shape and never enlarges.",
+    )
+    parser.add_argument(
+        "--start",
+        type=parse_time_argument,
+        metavar="TIME",
+        help="Start the output at this time, e.g. 30 or 1:30 (trims the beginning).",
+    )
+    parser.add_argument(
+        "--end",
+        type=parse_time_argument,
+        metavar="TIME",
+        help="End the output at this time, e.g. 2:15 (trims the end).",
+    )
+    parser.add_argument(
+        "--size",
+        type=parse_size_argument,
+        metavar="SIZE",
+        help="Make the file fit a size limit, e.g. 25MB, 8MB or 1.5GB (video and audio).",
+    )
+    parser.add_argument(
         "-y",
         "--overwrite",
         action="store_true",
         help="Replace output files that already exist.",
+    )
+    parser.add_argument(
+        "-v",
+        "--verbose",
+        action="store_true",
+        help="Show the exact FFmpeg commands UMC runs (useful for bug reports).",
     )
 
 
@@ -162,18 +222,6 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def format_size(num_bytes: int) -> str:
-    """Return a human-readable file size."""
-    size = float(num_bytes)
-
-    for unit in ("B", "KB", "MB", "GB"):
-        if size < 1024 or unit == "GB":
-            return f"{size:.0f} {unit}" if unit == "B" else f"{size:.2f} {unit}"
-        size /= 1024
-
-    return f"{size:.2f} GB"
-
-
 def run_convert(args: argparse.Namespace) -> int:
     """Handle `umc convert`."""
     output = args.output
@@ -188,14 +236,15 @@ def run_convert(args: argparse.Namespace) -> int:
             preset=args.preset,
             overwrite=args.overwrite,
             at=args.at,
+            edits=edits_from(args),
+            verbose=args.verbose,
         )
 
     except ConversionError as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 1
 
-    size = f" ({format_size(result.stat().st_size)})" if result.is_file() else ""
-    print(f"Conversion completed: {result}{size}")
+    print(f"Conversion completed: {result}")
     return 0
 
 
@@ -218,6 +267,14 @@ def run_batch(args: argparse.Namespace) -> int:
 
     if args.at is not None and extension not in IMAGE_FORMATS:
         print("Error: --at only works when converting to an image format.", file=sys.stderr)
+        return 1
+
+    edits = edits_from(args)
+
+    try:
+        check_edits(detect_media_type(f"output{extension}"), args.preset, edits)
+    except ConversionError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
         return 1
 
     output_dir = Path(args.output_dir).expanduser() if args.output_dir else None
@@ -254,6 +311,8 @@ def run_batch(args: argparse.Namespace) -> int:
                 preset=args.preset,
                 overwrite=args.overwrite,
                 at=args.at,
+                edits=edits,
+                verbose=args.verbose,
             )
             converted += 1
 
