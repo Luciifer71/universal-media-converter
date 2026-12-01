@@ -5,6 +5,7 @@ needs to be stored in the repository. Skipped when FFmpeg is not installed.
 """
 
 import shutil
+import struct
 import subprocess
 
 import pytest
@@ -228,3 +229,46 @@ def test_no_partial_files_left_after_error(media, tmp_path):
 
     assert main(["convert", str(broken), str(tmp_path / "out.mp4")]) == 1
     assert list(tmp_path.iterdir()) == [broken]
+
+
+def add_exif_orientation(source, destination, orientation):
+    """Write a copy of a JPEG with an EXIF orientation tag, like phone cameras do."""
+    data = source.read_bytes()
+    entry = struct.pack("<HHIHH", 0x0112, 3, 1, orientation, 0)
+    tiff = b"II*\x00" + struct.pack("<IH", 8, 1) + entry + struct.pack("<I", 0)
+    payload = b"Exif\x00\x00" + tiff
+    segment = b"\xff\xe1" + struct.pack(">H", len(payload) + 2) + payload
+    destination.write_bytes(data[:2] + segment + data[2:])
+
+
+def raw_pixels(path, video_filter=None):
+    command = ["ffmpeg", "-nostdin", "-loglevel", "error", "-noautorotate", "-i", path]
+    if video_filter:
+        command += ["-vf", video_filter]
+    return run([*command, "-pix_fmt", "rgb24", "-f", "md5", "-"]).stdout
+
+
+@pytest.mark.parametrize(
+    ("orientation", "upright_filter"),
+    [(6, "transpose=1"), (3, "hflip,vflip"), (8, "transpose=2")],
+)
+def test_phone_photos_are_saved_upright(tmp_path, orientation, upright_filter):
+    plain = tmp_path / "plain.jpg"
+    ffmpeg("-f", "lavfi", "-i", "testsrc=size=320x240", "-frames:v", "1", plain)
+    photo = tmp_path / "photo.jpg"
+    add_exif_orientation(plain, photo, orientation)
+    output = tmp_path / "photo.png"
+
+    assert main(["convert", str(photo), str(output)]) == 0
+    assert raw_pixels(output) == raw_pixels(plain, upright_filter)
+
+
+def test_jpg_copy_keeps_orientation_tag(tmp_path):
+    plain = tmp_path / "plain.jpg"
+    ffmpeg("-f", "lavfi", "-i", "testsrc=size=320x240", "-frames:v", "1", plain)
+    photo = tmp_path / "photo.jpg"
+    add_exif_orientation(plain, photo, 6)
+    output = tmp_path / "copy.jpeg"
+
+    assert main(["convert", str(photo), str(output)]) == 0
+    assert output.read_bytes() == photo.read_bytes()
