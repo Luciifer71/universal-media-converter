@@ -7,6 +7,7 @@ import pytest
 
 from umc.cli import build_parser, main
 from umc.core.converter import ConversionCancelled, ConversionError, IncompatibleInputError
+from umc.core.edits import Edits, Resize
 
 
 def test_convert_default_preset():
@@ -53,6 +54,8 @@ def test_cli_passes_preset_to_converter(capsys):
         preset="high",
         overwrite=False,
         at=None,
+        edits=Edits(),
+        verbose=False,
     )
 
     captured = capsys.readouterr()
@@ -244,3 +247,49 @@ def test_batch_passes_at(tmp_path):
         main(["batch", str(tmp_path), "--to", "jpg", "--at", "0:05"])
 
     assert mock_convert.call_args.kwargs["at"] == 5.0
+
+
+def test_edit_options_are_passed_to_the_converter(tmp_path):
+    with patch("umc.cli.convert_media", return_value=tmp_path / "out.mp4") as mock_convert:
+        result = main(
+            [
+                "convert", "in.mov", "out.mp4",
+                "--resize", "720p", "--start", "0:05", "--end", "1:00", "--size", "25MB", "-v",
+            ]
+        )  # fmt: skip
+
+    assert result == 0
+    kwargs = mock_convert.call_args.kwargs
+    assert kwargs["edits"] == Edits(
+        resize=Resize(short_side=720), start=5.0, end=60.0, size=25_000_000
+    )
+    assert kwargs["verbose"] is True
+
+
+@pytest.mark.parametrize(
+    ("option", "value"),
+    [("--resize", "huge"), ("--resize", "150%"), ("--size", "lots"), ("--start", "soon")],
+)
+def test_invalid_edit_options_are_rejected(option, value):
+    with pytest.raises(SystemExit):
+        build_parser().parse_args(["convert", "in.mov", "out.mp4", option, value])
+
+
+def test_batch_rejects_edits_that_cannot_apply(tmp_path, capsys):
+    (tmp_path / "a.wav").write_bytes(b"a")
+
+    with patch("umc.cli.convert_media") as mock_convert:
+        result = main(["batch", str(tmp_path), "--to", "mp3", "--resize", "720p"])
+
+    assert result == 1
+    assert "--resize changes the picture" in capsys.readouterr().err
+    mock_convert.assert_not_called()
+
+
+def test_batch_passes_edits(tmp_path):
+    (tmp_path / "a.mov").write_bytes(b"a")
+
+    with patch("umc.cli.convert_media") as mock_convert:
+        main(["batch", str(tmp_path), "--to", "mp4", "--resize", "50%", "--end", "30"])
+
+    assert mock_convert.call_args.kwargs["edits"] == Edits(resize=Resize(percent=50.0), end=30.0)

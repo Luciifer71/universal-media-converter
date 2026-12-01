@@ -97,6 +97,7 @@ def keep_all_tracks(plan: EncodingPlan, metadata: dict | None) -> EncodingPlan:
             quality=current.quality,
             notes=[*current.notes, *track_note, *skipped_note],
             fallback=extend(current.fallback),
+            first_pass=current.first_pass,
         )
 
     extended = extend(plan)
@@ -115,6 +116,7 @@ def keep_all_tracks(plan: EncodingPlan, metadata: dict | None) -> EncodingPlan:
         options=[*base_maps, *final.options],
         quality=final.quality,
         notes=[*final.notes, "Subtitles and attachments could not be kept and were left out."],
+        first_pass=final.first_pass,
     )
 
     last = extended

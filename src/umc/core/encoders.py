@@ -114,7 +114,13 @@ def adapt_to_encoders(plan: EncodingPlan, encoders: frozenset[str] | None) -> En
         )
 
     fallback = adapt_to_encoders(plan.fallback, encoders) if plan.fallback else None
-    return EncodingPlan(options=options, quality=quality, notes=notes, fallback=fallback)
+    return EncodingPlan(
+        options=options,
+        quality=quality,
+        notes=notes,
+        fallback=fallback,
+        first_pass=plan.first_pass,
+    )
 
 
 def missing_encoder_message(

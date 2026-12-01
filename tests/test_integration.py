@@ -5,6 +5,7 @@ needs to be stored in the repository. Skipped when FFmpeg is not installed.
 """
 
 import shutil
+import struct
 import subprocess
 
 import pytest
@@ -228,3 +229,120 @@ def test_no_partial_files_left_after_error(media, tmp_path):
 
     assert main(["convert", str(broken), str(tmp_path / "out.mp4")]) == 1
     assert list(tmp_path.iterdir()) == [broken]
+
+
+def add_exif_orientation(source, destination, orientation):
+    """Write a copy of a JPEG with an EXIF orientation tag, like phone cameras do."""
+    data = source.read_bytes()
+    entry = struct.pack("<HHIHH", 0x0112, 3, 1, orientation, 0)
+    tiff = b"II*\x00" + struct.pack("<IH", 8, 1) + entry + struct.pack("<I", 0)
+    payload = b"Exif\x00\x00" + tiff
+    segment = b"\xff\xe1" + struct.pack(">H", len(payload) + 2) + payload
+    destination.write_bytes(data[:2] + segment + data[2:])
+
+
+def raw_pixels(path, video_filter=None):
+    command = ["ffmpeg", "-nostdin", "-loglevel", "error", "-noautorotate", "-i", path]
+    if video_filter:
+        command += ["-vf", video_filter]
+    return run([*command, "-pix_fmt", "rgb24", "-f", "md5", "-"]).stdout
+
+
+@pytest.mark.parametrize(
+    ("orientation", "upright_filter"),
+    [(6, "transpose=1"), (3, "hflip,vflip"), (8, "transpose=2")],
+)
+def test_phone_photos_are_saved_upright(tmp_path, orientation, upright_filter):
+    plain = tmp_path / "plain.jpg"
+    ffmpeg("-f", "lavfi", "-i", "testsrc=size=320x240", "-frames:v", "1", plain)
+    photo = tmp_path / "photo.jpg"
+    add_exif_orientation(plain, photo, orientation)
+    output = tmp_path / "photo.png"
+
+    assert main(["convert", str(photo), str(output)]) == 0
+    assert raw_pixels(output) == raw_pixels(plain, upright_filter)
+
+
+def test_jpg_copy_keeps_orientation_tag(tmp_path):
+    plain = tmp_path / "plain.jpg"
+    ffmpeg("-f", "lavfi", "-i", "testsrc=size=320x240", "-frames:v", "1", plain)
+    photo = tmp_path / "photo.jpg"
+    add_exif_orientation(plain, photo, 6)
+    output = tmp_path / "copy.jpeg"
+
+    assert main(["convert", str(photo), str(output)]) == 0
+    assert output.read_bytes() == photo.read_bytes()
+
+
+def duration_of(path):
+    result = run(
+        ["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", path]
+    )
+    return float(result.stdout.strip())
+
+
+def dimensions(path):
+    result = run(
+        [
+            "ffprobe", "-v", "error", "-select_streams", "v:0",
+            "-show_entries", "stream=width,height", "-of", "csv=p=0", path,
+        ]
+    )  # fmt: skip
+    return tuple(int(part) for part in result.stdout.strip().split(","))
+
+
+def test_resize_video(media, tmp_path):
+    output = tmp_path / "small.mp4"
+
+    assert main(["convert", str(media / "clip.mov"), str(output), "--resize", "50%"]) == 0
+    assert dimensions(output) == (160, 120)
+
+
+def test_resize_never_enlarges(media, tmp_path):
+    output = tmp_path / "same.mp4"
+
+    assert main(["convert", str(media / "clip.mov"), str(output), "--resize", "1080p"]) == 0
+    assert dimensions(output) == (320, 240)
+
+
+def test_trim_video(media, tmp_path):
+    output = tmp_path / "part.mp4"
+
+    assert (
+        main(["convert", str(media / "clip.mov"), str(output), "--start", "1", "--end", "2.5"]) == 0
+    )
+    assert duration_of(output) == pytest.approx(1.5, abs=0.1)
+
+
+def test_trim_audio(media, tmp_path):
+    output = tmp_path / "part.flac"
+
+    assert main(["convert", str(media / "tone.wav"), str(output), "--end", "0:01"]) == 0
+    assert duration_of(output) == pytest.approx(1.0, abs=0.05)
+
+
+def test_size_fits_video(media, tmp_path):
+    output = tmp_path / "fit.mp4"
+
+    assert main(["convert", str(media / "clip.mov"), str(output), "--size", "150KB"]) == 0
+    assert 0 < output.stat().st_size <= 150_000
+
+
+def test_size_fits_audio(media, tmp_path):
+    output = tmp_path / "fit.m4a"
+
+    assert main(["convert", str(media / "clip.mov"), str(output), "--size", "100KB"]) == 0
+    assert 0 < output.stat().st_size <= 100_000
+
+
+def test_unicode_and_spaces_in_file_names(media, tmp_path):
+    folder = tmp_path / "Vidéos de l'été 🎬"
+    folder.mkdir()
+    source = folder / "Mein Urlaub — día 1.mov"
+    shutil.copy(media / "clip.mov", source)
+    output = folder / "शादी 2026 copy.mp4"
+
+    assert main(["convert", str(source), str(output)]) == 0
+    assert output.stat().st_size > 0
+    assert main(["batch", str(folder), "--to", "mp3"]) == 0
+    assert (folder / "Mein Urlaub — día 1.mp3").is_file()

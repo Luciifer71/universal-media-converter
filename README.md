@@ -6,7 +6,7 @@ One short command to convert video, audio and images.
 No codecs, bitrates or FFmpeg flags to learn. Name the file you want, and UMC does the rest,
 keeping the original quality by default.
 
-**v0.2 / beta**
+**v0.3 / beta**
 
 Windows, macOS and Linux. Free and open source under the MIT license.
 
@@ -18,7 +18,8 @@ umc convert holiday.mov mp4
 Input:  holiday.mov
 Output: holiday.mp4
 Quality: identical to the original (copied without re-encoding)
-Conversion completed: C:\Users\you\Videos\holiday.mp4 (2.25 MB)
+Size: 13.79 MB → 13.79 MB (±0%)
+Conversion completed: C:\Users\you\Videos\holiday.mp4
 ```
 
 ---
@@ -29,6 +30,8 @@ Conversion completed: C:\Users\you\Videos\holiday.mp4 (2.25 MB)
 - **Audio:** convert to MP3, WAV, FLAC, AAC, M4A, OGG or Opus, or pull the soundtrack out of a video.
 - **Images:** convert to JPG, PNG, WebP or BMP, grab any moment of a video, or extract album art.
 - **Original quality by default:** copies untouched when it can, stays lossless where the format allows, and tells you exactly what happened.
+- **Fit a size limit:** `--size 25MB` for WhatsApp, Discord or email. UMC picks the quality for you.
+- **Resize and trim:** `--resize 720p`, `--start 1:30 --end 2:00`.
 - **Every track kept** in MKV: all audio languages, subtitles and fonts.
 - **Whole folders** in one command.
 - **Safe:** never overwrites without asking, never leaves broken half-written files behind.
@@ -76,6 +79,8 @@ umc convert video.mov mp4                 # video → MP4, same quality
 umc convert video.mp4 mp3                 # pull the audio out of a video
 umc convert video.mp4 thumb.jpg --at 1:30 # picture of the moment at 1 min 30 s
 umc convert photo.png webp                # image → WebP, lossless
+umc convert video.mp4 mp4 --size 25MB     # fit a 25 MB upload limit
+umc convert video.mp4 clip.mp4 --start 1:30 --end 2:00   # keep 30 seconds
 umc batch ./holiday --to mp4              # convert a whole folder
 umc info video.mp4                        # what is inside a file?
 ```
@@ -157,7 +162,52 @@ umc convert album.mp3 cover.jpg              # extract the album art, byte for b
 `hours:minutes:seconds` (`1:02:03`). If the time is past the end, UMC tells you
 how long the video is. For still pictures and album art, `--at` is ignored.
 
-#### 6 · Quality
+#### 6 · Smaller, shorter and size limits
+
+**Fit a size limit** (WhatsApp, Discord, email, upload forms):
+
+```bash
+umc convert holiday.mov trip.mp4 --size 2MB
+```
+
+```text
+Quality: sized to fit 2 MB (672 kbps video)
+Size: 13.79 MB → 1.98 MB (−86%)
+Resolution: 1920x1080 → 960x540
+Note: Lowered the resolution to 540p so the video still looks good at 2 MB.
+```
+
+- Works for video and for MP3, M4A, AAC, OGG and Opus audio.
+- `25MB` means 25,000,000 bytes, the strictest reading, so the file fits every site's limit.
+- UMC encodes in two passes, checks the result, and automatically tries again slightly smaller if needed.
+- If the size is too small for the length, UMC tells you the smallest size that works.
+  Combine with `--start`/`--end` to send a shorter part.
+
+**Resize** video and images (keeps the shape, never enlarges):
+
+```bash
+umc convert video.mp4 small.mp4 --resize 720p    # shorter side 720 (works for portrait too)
+umc convert video.mp4 small.mp4 --resize 50%     # half the width and height
+umc convert photo.jpg web.jpg --resize 1280x720  # fit inside 1280×720
+```
+
+Named sizes: `4k`, `1440p`, `1080p`, `720p`, `480p`, `360p` and any other `NNNp`.
+
+**Trim** video or audio:
+
+```bash
+umc convert video.mp4 clip.mp4 --start 1:30 --end 2:00   # 30 seconds from 1:30
+umc convert video.mp4 intro.mp4 --end 0:10               # the first 10 seconds
+umc convert song.wav ringtone.m4a --start 45 --end 75    # a 30-second ringtone
+```
+
+Times work like `--at`: `90`, `1:30` or `1:02:03`. Cuts are exact to the frame. The video is
+re-encoded at visually lossless quality for that (a lossless copy can only cut at keyframes),
+while the audio is still copied untouched whenever possible.
+
+All of these combine with each other, with presets and with `umc batch`.
+
+#### 7 · Quality
 
 Without `--preset`, UMC keeps the **original quality**. Every conversion ends with a
 `Quality:` line, so you always know what happened:
@@ -216,7 +266,7 @@ What a format **can't** keep (UMC prints a note when this happens):
 - **WebM** turns 10-bit/HDR video into standard colour. Use MP4, MOV or MKV.
 - **MP4, MOV and WebM** hold one video and one audio track. Use MKV for the rest (see below).
 
-#### 7 · Multiple languages and subtitles
+#### 8 · Multiple languages and subtitles
 
 Movies and recordings often have several audio languages, subtitles or embedded fonts.
 
@@ -233,7 +283,7 @@ Note: Kept all tracks: 1 video track, 2 audio tracks, 1 subtitle track.
 - MP4 subtitles are converted to SRT, which MKV supports.
 - MP4, MOV and WebM keep the main video and audio, and tell you what was left out.
 
-#### 8 · Whole folders
+#### 9 · Whole folders
 
 ```bash
 umc batch ./videos --to mp4
@@ -241,6 +291,7 @@ umc batch ./music --to mp3
 umc batch ./photos --to webp
 umc batch ./videos --to jpg --at 10                          # a thumbnail of each video
 umc batch ./videos --to mp4 --preset small -o ./videos-small # shrink a folder
+umc batch ./videos --to mp4 --resize 720p -o ./videos-720p   # resize a folder
 ```
 
 - Converts every media file **directly inside** the folder (not sub-folders).
@@ -252,7 +303,7 @@ umc batch ./videos --to mp4 --preset small -o ./videos-small # shrink a folder
 Done: 12 converted, 3 skipped, 0 failed.
 ```
 
-#### 9 · Look inside a file
+#### 10 · Look inside a file
 
 ```bash
 umc info video.mov
@@ -260,30 +311,34 @@ umc info video.mov
 
 ```text
 Format: QuickTime / MOV
-Duration: 6.00 seconds (0:06)
-Size: 2.25 MB
+Duration: 20.00 seconds (0:20)
+Size: 13.79 MB
 Video codec: h264
-Resolution: 1280x720
+Resolution: 1920x1080
 Audio codec: aac
 Sample rate: 44100 Hz
 Channels: 1
 ```
 
-#### 10 · Safety
+#### 11 · Safety
 
 - Existing files are never replaced unless you add `--overwrite` (or `-y`).
 - UMC writes to a temporary `*.umc-partial.*` file and renames it only when the conversion succeeds.
 - Press **Ctrl+C** at any time. The unfinished file is deleted and nothing else is touched.
 - If FFmpeg produces an empty file, UMC reports an error instead of saving it.
 
-#### 11 · Every option
+#### 12 · Every option
 
 | Command | Option | What it does |
 |---|---|---|
 | `convert` | `INPUT OUTPUT` | Input file, and an output file or just a format (`mp4`) |
 | `convert`, `batch` | `-p`, `--preset` | `original` (default), `high`, `balanced`, `small`, `copy` |
 | `convert`, `batch` | `--at TIME` | Moment of a video to save as an image |
+| `convert`, `batch` | `--size SIZE` | Fit a size limit, e.g. `25MB` (video and audio) |
+| `convert`, `batch` | `-r`, `--resize SIZE` | `1080p`, `720p`, `50%` or `1280x720` (video and images) |
+| `convert`, `batch` | `--start TIME`, `--end TIME` | Keep only part of a video or audio file |
 | `convert`, `batch` | `-y`, `--overwrite` | Replace existing output files |
+| `convert`, `batch` | `-v`, `--verbose` | Show the exact FFmpeg commands (useful for bug reports) |
 | `batch` | `FOLDER` | Folder with the files to convert |
 | `batch` | `-t`, `--to FORMAT` | Output format, e.g. `mp4`, `mp3`, `jpg` |
 | `batch` | `-o`, `--output-dir DIR` | Save results in another folder |
@@ -291,7 +346,7 @@ Channels: 1
 | `formats` | | List formats and presets |
 | | `--help`, `--version` | Help with examples, version number |
 
-#### 12 · Tips for each system
+#### 13 · Tips for each system
 
 - **Windows:** drag a file from Explorer into PowerShell to paste its full path. Use `py -m umc` if `umc` isn't found.
 - **macOS:** drag a file from Finder into Terminal to paste its path. `~/Movies/clip.mov` works.
@@ -318,10 +373,12 @@ WMA, AIFF, GIF and TIFF.
 | `umc` is not recognised | Use `python -m umc` (Windows: `py -m umc`). |
 | `Output file already exists` | Add `--overwrite`, or choose another name. |
 | `has no video` / `has no audio` | The input doesn't contain what the output needs (e.g. MP3 → MP4). |
-| `--at ... is past the end` | Pick an earlier time. `umc info FILE` shows the length. |
+| `--at ... is past the end` / `--start ... is past the end` | Pick an earlier time. `umc info FILE` shows the length. |
+| `... is too small for ...` | The size limit is too small for that length. Use the size UMC suggests, or `--start`/`--end` to send a shorter part. |
+| `--size works for video and audio` | For smaller images use `--resize 50%` or `--preset small`. |
 | `Your FFmpeg cannot create WebP images` | Some FFmpeg builds (for example Homebrew's on macOS) leave out WebP. Use `.png`, or install a full FFmpeg build. For `.ogg`, UMC switches to Opus audio automatically. |
 | `copy` preset fails | Leave out `--preset`. The default handles this automatically. |
-| Anything else | [Open an issue](https://github.com/Luciifer71/universal-media-converter/issues/new/choose) with the command, its output and `umc info` of the file. |
+| Anything else | [Open an issue](https://github.com/Luciifer71/universal-media-converter/issues/new/choose) with the command run with `--verbose`, its output and `umc info` of the file. |
 
 ### `~/develop`
 
@@ -344,7 +401,7 @@ See the [contribution guide](https://github.com/Luciifer71/universal-media-conve
 
 ### `~/project`
 
-[Changelog](https://github.com/Luciifer71/universal-media-converter/blob/main/CHANGELOG.md) · [Report an issue](https://github.com/Luciifer71/universal-media-converter/issues) · [Contribution guide](https://github.com/Luciifer71/universal-media-converter/blob/main/CONTRIBUTING.md) · [PyPI](https://pypi.org/project/universal-media-converter/)
+[Changelog](https://github.com/Luciifer71/universal-media-converter/blob/main/CHANGELOG.md) · [Report an issue](https://github.com/Luciifer71/universal-media-converter/issues) · [Contribution guide](https://github.com/Luciifer71/universal-media-converter/blob/main/CONTRIBUTING.md) · [Security](https://github.com/Luciifer71/universal-media-converter/blob/main/SECURITY.md) · [Code of conduct](https://github.com/Luciifer71/universal-media-converter/blob/main/CODE_OF_CONDUCT.md) · [PyPI](https://pypi.org/project/universal-media-converter/)
 
 Next up: hardware-accelerated encoding (NVIDIA, Intel, AMD), a standalone Windows app and a desktop interface.
 

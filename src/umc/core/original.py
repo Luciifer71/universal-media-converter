@@ -55,6 +55,8 @@ class EncodingPlan:
     quality: str
     notes: list[str] = field(default_factory=list)
     fallback: "EncodingPlan | None" = None
+    # Video options for a first analysis pass (two-pass encoding for --size).
+    first_pass: list[str] | None = None
 
 
 def find_stream(metadata: dict | None, kind: str, include_cover: bool = False) -> dict | None:
@@ -145,8 +147,12 @@ def encode_audio_in_video_options(extension: str, audio: dict | None) -> list[st
     return ["-c:a", "aac", "-b:a", bitrate]
 
 
-def plan_video(extension: str, metadata: dict | None) -> EncodingPlan:
-    """Plan an original-quality video conversion."""
+def plan_video(extension: str, metadata: dict | None, encode_video: bool = False) -> EncodingPlan:
+    """Plan an original-quality video conversion.
+
+    encode_video=True is used when the video itself changes (resize or trim):
+    the picture must be re-encoded, but the audio can often still be copied.
+    """
     video = find_stream(metadata, "video")
     audio = find_stream(metadata, "audio")
     video_codec = (video or {}).get("codec_name")
@@ -169,6 +175,16 @@ def plan_video(extension: str, metadata: dict | None) -> EncodingPlan:
         quality="visually lossless (re-encoded at maximum practical quality)",
         notes=video_notes,
     )
+
+    if encode_video:
+        if audio is not None and can_copy_audio:
+            return EncodingPlan(
+                options=[*encoded_video, "-c:a", "copy", *extra],
+                quality="visually lossless (video re-encoded); audio identical to the original",
+                notes=video_notes,
+                fallback=full_encode,
+            )
+        return full_encode
 
     if not can_copy_video:
         return full_encode
@@ -264,7 +280,9 @@ def encode_image_options(extension: str) -> tuple[list[str], str, list[str]]:
     return [], "lossless", []  # PNG and BMP are always lossless
 
 
-def plan_image(extension: str, metadata: dict | None, at: float | None = None) -> EncodingPlan:
+def plan_image(
+    extension: str, metadata: dict | None, at: float | None = None, allow_copy: bool = True
+) -> EncodingPlan:
     """Plan an original-quality image conversion."""
     picture = find_stream(metadata, "video", include_cover=True)
     base = ["-map", "0:v:0", "-frames:v", "1", "-an", "-update", "1"]
@@ -273,7 +291,12 @@ def plan_image(extension: str, metadata: dict | None, at: float | None = None) -
 
     # A picture already stored in the target format (e.g. JPG album art) can be
     # copied byte for byte.
-    if at is None and picture is not None and picture.get("codec_name") == IMAGE_CODECS[extension]:
+    if (
+        allow_copy
+        and at is None
+        and picture is not None
+        and picture.get("codec_name") == IMAGE_CODECS[extension]
+    ):
         return EncodingPlan(
             options=[*base, "-c:v", "copy"],
             quality=SAME_AS_ORIGINAL,
@@ -288,12 +311,16 @@ def plan_original(
     extension: str,
     metadata: dict | None,
     at: float | None = None,
+    changes_picture: bool = False,
 ) -> EncodingPlan:
-    """Plan a conversion that keeps the original quality."""
+    """Plan a conversion that keeps the original quality.
+
+    changes_picture=True (resize or trim) rules out copying the video/image.
+    """
     if media_type == "audio":
         return plan_audio(extension, metadata)
 
     if media_type == "image":
-        return plan_image(extension, metadata, at)
+        return plan_image(extension, metadata, at, allow_copy=not changes_picture)
 
-    return plan_video(extension, metadata)
+    return plan_video(extension, metadata, encode_video=changes_picture)
